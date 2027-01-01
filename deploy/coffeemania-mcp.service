@@ -1,0 +1,17 @@
+[Unit]
+Description=MCP для ресторанов Кофемания
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=kofe
+WorkingDirectory=/home/kofe/coffeemania-mcp
+Environment=PUBLIC_URL=https://kofe.example.com
+ExecStart=/usr/bin/env node src/cli.mjs http
+Restart=on-failure
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

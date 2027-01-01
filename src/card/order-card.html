@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Предпросмотр заказа</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: var(--color-background-primary, light-dark(#ffffff, #1f1f1e));
+    --soft: var(--color-background-secondary, light-dark(#f5f4f0, #2a2a28));
+    --text: var(--color-text-primary, light-dark(#1a1a18, #f5f4ef));
+    --muted: var(--color-text-secondary, light-dark(#5f5e5a, #b6b4ac));
+    --line: var(--color-border-tertiary, light-dark(#e4e2da, #3b3a37));
+    --warn: var(--color-text-warning, light-dark(#8a5a00, #f0c060));
+    --warn-bg: var(--color-background-warning, light-dark(#fdf3dc, #3d3113));
+    --danger: var(--color-text-danger, light-dark(#a32d2d, #f09595));
+    --font: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { font: 400 14px/1.45 var(--font); color: var(--text); -webkit-text-size-adjust: 100%; }
+  /* Claude сворачивает высокие карточки, поэтому всё собрано в несколько строк. */
+  .card { max-width: 680px; margin: 0 auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--border-radius-lg, 12px); overflow: hidden; }
+  .card > * { padding: 10px 14px; }
+  .card > * + * { border-top: 1px solid var(--line); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { margin: 0; font-size: 15px; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; }
+  h1 span { color: var(--muted); font-size: 13px; font-weight: 400; white-space: nowrap; }
+  .status { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--warn-bg); color: var(--warn); font-size: 12px; font-weight: 500; }
+  .status.off { background: var(--soft); color: var(--danger); }
+  .card ul { --photo: 56px; list-style: none; margin: 0; padding: 0; display: grid; gap: 10px 20px; }
+  .card ul.dense { --photo: 40px; gap: 6px 20px; }
+  li { display: grid; grid-template-columns: var(--photo) minmax(0, 1fr) auto; gap: 10px; align-items: center; line-height: 1.3; }
+  .photo { width: var(--photo); height: var(--photo); border: 1px solid var(--line); border-radius: 10px; background: var(--soft); overflow: hidden; display: grid; place-items: center; color: var(--muted); }
+  .photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .photo svg { width: 22px; height: 22px; opacity: .55; }
+  .name { font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+  .note { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+  .sum { text-align: right; white-space: nowrap; font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .pay { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .parts { color: var(--muted); font-size: 13px; }
+  .total { flex: none; font-size: 22px; line-height: 1.2; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .where { display: grid; gap: 2px; font-size: 13px; overflow-wrap: anywhere; }
+  .where .more { color: var(--muted); }
+  summary { color: var(--muted); cursor: pointer; }
+  details p { margin: 2px 0 0; white-space: pre-line; }
+  .last { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; color: var(--muted); }
+  .last .valid { flex: none; margin-left: auto; }
+  /* Ужимается, если не помещается в высоту чата: см. fit(). */
+  .card.tight > * { padding-block: 7px; }
+  .card.tight ul { --photo: 40px; gap: 6px 20px; }
+  .card.tighter > * { padding-block: 5px; }
+  .card.tighter ul { --photo: 32px; gap: 4px 16px; }
+  .card.tighter .photo { border-radius: 7px; }
+  .card.tighter .name, .card.tighter .sum, .card.tighter .parts, .card.tighter .where { font-size: 12px; }
+  .card.tighter .note { font-size: 11px; }
+  .card.tighter .total { font-size: 18px; }
+  .bone { background: var(--soft); border-radius: 8px; animation: pulse 1.6s ease-in-out infinite; }
+  .problem { color: var(--danger); overflow-wrap: anywhere; }
+  .stale ul, .stale .pay, .stale .where > :not(.last) { opacity: .55; }
+  @keyframes pulse { 50% { opacity: .45; } }
+  @media (prefers-reduced-motion: reduce) { .bone { animation: none; } }
+  @media (min-width: 520px) { .card ul.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+</style>
+</head>
+<body>
+<main class="card" id="card" aria-busy="true">
+  <header><div class="bone" style="width:160px;height:20px"></div></header>
+  <section aria-label="Загрузка">
+    <ul class="pair">
+      <li><div class="photo bone"></div><div class="bone" style="height:16px"></div><div class="bone" style="width:44px;height:16px"></div></li>
+      <li><div class="photo bone"></div><div class="bone" style="height:16px"></div><div class="bone" style="width:44px;height:16px"></div></li>
+    </ul>
+  </section>
+</main>
+<script>
+(() => {
+  "use strict";
+  // Карточка предпросмотра заказа (MCP Apps, протокол 2026-01-26). Данные
+  // приходят с ответом инструмента; названия пишет ресторан,
+  // поэтому всё вставляется только как текст. Карточка ничего не заказывает.
+  const card = document.getElementById("card");
+  const photoHosts = ["https://imgs.coffeemania.ru/", "https://coffeemania.ru/"];
+  const number = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 3 });
+  const kopecks = new Intl.NumberFormat("ru-RU", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const rub = (value) => `${Number.isInteger(value) ? number.format(value) : kopecks.format(value)}\u00a0₽`;
+  const isNumber = (value) => typeof value === "number" && Number.isFinite(value);
+  let nextId = 1;
+  let shown = null;
+
+  const send = (message) => window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+
+  function el(tag, className, ...children) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    node.append(...children.filter((child) => child !== null && child !== undefined && child !== ""));
+    return node;
+  }
+
+  function placeholder() {
+    const holder = document.createElement("template");
+    holder.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 8h14l-1.2 11.2a1 1 0 0 1-1 .8H7.2a1 1 0 0 1-1-.8L5 8Z"/><path d="M9 8V6.5a3 3 0 0 1 6 0V8"/></svg>';
+    return holder.content.firstChild;
+  }
+
+  function photo(url, name) {
+    const box = el("div", "photo");
+    if (typeof url !== "string" || !photoHosts.some((host) => url.startsWith(host))) {
+      box.append(placeholder());
+      return box;
+    }
+    const image = document.createElement("img");
+    image.alt = name;
+    image.addEventListener("error", () => image.replaceWith(placeholder()), { once: true });
+    image.src = url;
+    box.append(image);
+    return box;
+  }
+
+  function item(entry, url) {
+    const name = String(entry.name || "Блюдо");
+    const quantity = isNumber(entry.quantity) ? entry.quantity : 1;
+    const sum = isNumber(entry.sum) ? entry.sum : quantity === 1 && isNumber(entry.price) ? entry.price : null;
+    const count = isNumber(entry.price) && quantity !== 1 ? `${number.format(quantity)} x ${rub(entry.price)}` : `${number.format(quantity)} шт.`;
+    const notes = [count, entry.amount, ...(Array.isArray(entry.options) ? entry.options : []), entry.comment].filter(Boolean).join(", ");
+    return el("li", "", photo(url, name), el("div", "", el("div", "name", name), el("div", "note", notes)), el("div", "sum", sum === null ? "" : rub(sum)));
+  }
+
+  function status(text, off = false) {
+    const node = card.querySelector(".status");
+    if (!node) return;
+    node.textContent = text;
+    node.classList.toggle("off", off);
+    if (off) card.classList.add("stale");
+  }
+
+  const clock = (date) => new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(date);
+
+  function expire(text, hint) {
+    status(text, true);
+    const last = card.querySelector(".last");
+    if (last) last.textContent = hint;
+    fit();
+  }
+
+  function render(data) {
+    shown = data;
+    const items = Array.isArray(data.items) ? data.items : [];
+    const photos = Array.isArray(data.photos) ? data.photos : [];
+    const until = new Date(data.valid_until);
+    const service = String(data.service || "");
+    const deliveryCost = data.delivery_cost;
+    const parts = [
+      isNumber(data.items_sum) ? `Блюда ${rub(data.items_sum)}` : "",
+      isNumber(data.discount) && data.discount > 0 ? `скидка ${rub(data.discount)}` : "",
+      isNumber(deliveryCost) ? (deliveryCost === 0 ? "доставка бесплатно" : `доставка ${rub(deliveryCost)}`) : "",
+      isNumber(data.cutlery_cost) ? `приборы ${rub(data.cutlery_cost)}` : "",
+      isNumber(data.points_spent) ? `баллами ${number.format(data.points_spent)}` : "",
+    ].filter(Boolean).join(", ");
+    const more = [
+      data.delivery || "Доставка",
+      data.delivery_time,
+      data.card,
+      data.cutlery ? "с приборами" : "без приборов",
+      data.bread ? "с хлебом" : "",
+      data.leave_at_door ? "оставить у двери" : "",
+    ].filter(Boolean).join(", ");
+    const comments = [data.courier_comment, data.order_comment].filter(Boolean).map(String);
+    const comment = comments.length ? el("details", "", el("summary", "", data.order_comment ? "Комментарии к заказу" : "Комментарий курьеру"), el("p", "", comments.join("\n"))) : null;
+    const title = el("h1", "", String(data.place_name || service || "Заказ"));
+    if (data.place_name && service) title.append(" ", el("span", "", service));
+    card.replaceChildren(
+      el("header", "", title, el("span", "status", "Ещё не оплачено")),
+      el("section", "", el("ul", [items.length > 1 ? "pair" : "", items.length > 6 ? "dense" : ""].filter(Boolean).join(" "), ...items.map((entry, index) => item(entry, photos[index])))),
+      el("section", "pay", el("div", "parts", parts), el("div", "total", isNumber(data.total) ? rub(data.total) : "Итог не назван")),
+      el("section", "where", el("div", "", data.address || "Адрес не назван"), el("div", "more", more),
+        el("div", "last", comment, Number.isNaN(until.getTime()) ? null : el("span", "valid", `Действует до ${clock(until)}`))));
+    card.removeAttribute("aria-busy");
+    card.classList.remove("stale");
+    fit();
+    if (!Number.isNaN(until.getTime())) {
+      const left = until.getTime() - Date.now();
+      const stale = () => shown === data && expire("Предпросмотр устарел", "Попросите показать предпросмотр ещё раз: цены могли измениться.");
+      if (left <= 0) stale();
+      else setTimeout(stale, Math.min(left, 2 ** 31 - 1));
+    }
+    announce();
+  }
+
+  // Новый предпросмотр отменяет прежний: старая карточка в чате это покажет.
+  let channel = null;
+  try {
+    channel = new BroadcastChannel("coffeemania-mcp-order");
+    channel.addEventListener("message", ({ data }) => {
+      if (!shown || data?.service !== shown.service || data.preview_id === shown.preview_id) return;
+      if (String(data.valid_until) > String(shown.valid_until)) expire("Есть более новый предпросмотр", "Этот уже не действует: смотрите карточку ниже в чате.");
+      else if (!data.reply) announce(true);
+    });
+  } catch {
+    channel = null;
+  }
+  function announce(reply = false) {
+    try {
+      channel?.postMessage({ service: shown.service, preview_id: shown.preview_id, valid_until: shown.valid_until, reply });
+    } catch {}
+  }
+
+  function problem(text) {
+    card.replaceChildren(el("header", "", el("h1", "", "Предпросмотр не получился")), el("section", "problem", text || "Попробуйте ещё раз."));
+    card.removeAttribute("aria-busy");
+  }
+
+  function result(params) {
+    const data = params?.structuredContent;
+    if (!params?.isError && data && Array.isArray(data.items)) render(data);
+    else problem((params?.content || []).filter((block) => block?.type === "text").map((block) => block.text).join("\n").slice(0, 600));
+  }
+
+  // Claude прячет всё, что выше предела, под «Show more». Предел он называет в
+  // maxHeight, но не всегда; без него держимся высоты, которая точно невелика.
+  // Если и самый плотный вид выше, товары не прячем: человек должен видеть всё,
+  // за что платит.
+  const goal = 400;
+  let maxHeight = Infinity;
+  function fit() {
+    card.classList.remove("tight", "tighter");
+    for (const level of ["tight", "tighter"]) {
+      if (document.body.getBoundingClientRect().height <= Math.min(goal, maxHeight)) return;
+      card.classList.add(level);
+    }
+  }
+
+  function context(value) {
+    if (!value) return;
+    const box = value.containerDimensions;
+    if (box) maxHeight = [box.maxHeight, box.height].find((side) => isNumber(side) && side > 0) ?? Infinity;
+    const root = document.documentElement;
+    if (value.theme === "light" || value.theme === "dark") root.style.colorScheme = value.theme;
+    for (const [name, style] of Object.entries(value.styles?.variables || {})) if (name.startsWith("--") && typeof style === "string") root.style.setProperty(name, style);
+    if (typeof value.styles?.css?.fonts === "string" && !document.getElementById("host-fonts")) {
+      const style = document.createElement("style");
+      style.id = "host-fonts";
+      style.textContent = value.styles.css.fonts;
+      document.head.append(style);
+    }
+    const insets = value.safeAreaInsets;
+    if (insets) document.body.style.padding = ["top", "right", "bottom", "left"].map((side) => `${Number(insets[side]) || 0}px`).join(" ");
+    fit();
+  }
+
+  let width = window.innerWidth;
+  window.addEventListener("resize", () => {
+    if (window.innerWidth === width) return;
+    width = window.innerWidth;
+    fit();
+  });
+
+  const initializeId = nextId++;
+  window.addEventListener("message", (event) => {
+    const message = event.data;
+    if (event.source !== window.parent || message?.jsonrpc !== "2.0") return;
+    if (message.id === initializeId && !message.method) {
+      context(message.result?.hostContext);
+      send({ method: "ui/notifications/initialized", params: {} });
+      size();
+      return;
+    }
+    if (message.method === "ui/notifications/tool-result") result(message.params);
+    else if (message.method === "ui/notifications/tool-cancelled") problem("Запрос отменён.");
+    else if (message.method === "ui/notifications/host-context-changed") context(message.params);
+    else if (message.id !== undefined && (message.method === "ui/resource-teardown" || message.method === "ping")) send({ id: message.id, result: {} });
+  });
+
+  let last = "";
+  function size() {
+    const box = document.documentElement.getBoundingClientRect();
+    const next = { width: Math.ceil(box.width), height: Math.ceil(document.body.getBoundingClientRect().height) };
+    if (!next.height || JSON.stringify(next) === last) return;
+    last = JSON.stringify(next);
+    send({ method: "ui/notifications/size-changed", params: next });
+  }
+  new ResizeObserver(size).observe(document.body);
+
+  send({ id: initializeId, method: "ui/initialize", params: { protocolVersion: "2026-01-26", appInfo: { name: "coffeemania-mcp", version: "1.0.0" }, appCapabilities: { availableDisplayModes: ["inline"] } } });
+})();
+</script>
+</body>
+</html>

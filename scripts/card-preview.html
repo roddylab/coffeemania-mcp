@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Карточка заказа</title>
+<style>
+  body { margin: 0; padding: 24px; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; background: #8a8a86; font: 14px system-ui, sans-serif; }
+  iframe { border: 0; display: block; border-radius: 12px; }
+</style>
+</head>
+<body>
+<script type="module">
+  const inMinutes = (minutes) => new Date(Date.now() + minutes * 60_000).toISOString();
+  const item = (name, amount, price, quantity = 1, options) => ({ name, amount, price, quantity, sum: price * quantity, ...(options ? { options } : {}) });
+  const order = {
+    preview_id: "sample",
+    service: "Кофемания",
+    place_name: "Белая площадь",
+    items: [item("Ванильные сырники", "180г", 1100, 1, ["Сметана"]), item("Омлет Розе", "120г", 900, 1, ["Помидоры 40г"]), item("Апельсиновый свежевыжатый сок", undefined, 1200, 2), item("Круассан с миндалём", "80г", 650)],
+    photos: ["844441/33f27aa41b82447", "845239/b68238365be654f", "881164/77e3a1f7cc0ba03", "817056/2cafea9a4958855"].map((photo) => `https://imgs.coffeemania.ru/${photo}/300x200.jpg`),
+    items_sum: 5050,
+    delivery: "Доставка",
+    delivery_time: "43 мин",
+    delivery_cost: 485,
+    cutlery_cost: 50,
+    total: 5585,
+    address: "Москва, Тверская улица, 1, подъезд 2, этаж 3, кв. или офис 12",
+    courier_comment: "Домофон не работает, позвоните, пожалуйста.",
+    card: "привязанная карта или ссылка банка",
+    cutlery: true,
+    valid_until: inMinutes(10),
+  };
+  const long = { ...order, items: Array.from({ length: 11 }, (_, index) => order.items[index % 4]), photos: Array.from({ length: 11 }, (_, index) => order.photos[index % 4]) };
+  const noPhotos = { ...order, photos: [] };
+  const expired = { ...order, valid_until: inMinutes(-1) };
+  const failed = { isError: true, content: [{ type: "text", text: "Корзина пуста." }] };
+
+  // ?theme=dark&width=680 показывает одну карточку.
+  const query = new URLSearchParams(location.search);
+  const single = query.has("theme") ? [[query.get("theme"), Number(query.get("width")) || 680, order]] : null;
+  const cases = single || [["light", 680, order], ["dark", 680, order], ["light", 680, long], ["light", 343, order], ["dark", 343, noPhotos], ["light", 343, expired], ["light", 343, null], ["dark", 343, failed]];
+
+  const html = await (await fetch("/card")).text();
+  for (const [theme, width, data] of cases) {
+    const frame = document.createElement("iframe");
+    frame.sandbox = "allow-scripts";
+    frame.title = "Карточка заказа";
+    frame.style.cssText = `width: ${width}px; height: 10px; color-scheme: ${theme}`;
+    const send = (message) => frame.contentWindow.postMessage({ jsonrpc: "2.0", ...message }, "*");
+    addEventListener("message", ({ source, data: message }) => {
+      if (source !== frame.contentWindow) return;
+      if (message.method === "ui/initialize") send({ id: message.id, result: { protocolVersion: "2026-01-26", hostInfo: { name: "preview", version: "1" }, hostCapabilities: {}, hostContext: { theme } } });
+      if (message.method === "ui/notifications/initialized" && data) send({ method: "ui/notifications/tool-result", params: data.isError ? data : { content: [], structuredContent: data } });
+      if (message.method === "ui/notifications/size-changed") frame.style.height = `${message.params.height}px`;
+    });
+    frame.srcdoc = html;
+    document.body.append(frame);
+  }
+  if (single) document.body.style.background = "transparent";
+</script>
+</body>
+</html>

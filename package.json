@@ -1,0 +1,30 @@
+{
+  "name": "coffeemania-mcp",
+  "version": "0.1.0",
+  "description": "MCP для ресторанов Кофемания: меню, корзина и заказ с подтверждением",
+  "license": "MIT",
+  "author": "roddylab",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/roddylab/coffeemania-mcp.git"
+  },
+  "type": "module",
+  "bin": {
+    "coffeemania-mcp": "src/cli.mjs"
+  },
+  "files": [
+    "src"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "login": "node src/cli.mjs login",
+    "config": "node src/cli.mjs config",
+    "http": "node src/cli.mjs http",
+    "access": "node src/cli.mjs access",
+    "logout": "node src/cli.mjs logout",
+    "card": "node scripts/card-preview.mjs",
+    "test": "node --test"
+  }
+}
