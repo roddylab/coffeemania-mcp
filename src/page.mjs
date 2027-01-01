@@ -14,17 +14,13 @@ const style = `
   button { width: 100%; margin-top: 16px; padding: 12px; border: 0; border-radius: 10px; background: light-dark(#1a1a18, #f3f2ec); color: light-dark(#fff, #1a1a18); font: inherit; font-weight: 500; cursor: pointer; }
   :focus-visible { outline: 2px solid light-dark(#2b6cd4, #7fb0ff); outline-offset: 2px; }
   .error { color: light-dark(#a32d2d, #f09595); }
-  .wide { max-width: 480px; }
-  ol { margin: 0 0 20px; padding: 0; list-style: none; counter-reset: step; }
-  li { position: relative; margin-bottom: 18px; padding-left: 40px; counter-increment: step; }
-  li::before { content: counter(step); position: absolute; left: 0; top: -1px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 1px solid light-dark(#c9c6bb, #55534d); font-size: 14px; font-weight: 500; }
-  li p { margin-bottom: 10px; }
-  .chip { display: inline-block; width: auto; margin: 0; padding: 8px 14px; border: 1px solid light-dark(#c9c6bb, #55534d); border-radius: 10px; background: light-dark(#f4f3ef, #2f2f2c); color: inherit; font-size: 15px; font-weight: 500; text-decoration: none; cursor: pointer; }
-  a.chip { cursor: grab; }
-  #state { margin: 0; color: light-dark(#5f5e5a, #b6b4ac); }
-  details { margin-top: 16px; }
-  summary { cursor: pointer; color: light-dark(#5f5e5a, #b6b4ac); }
-  details label { margin-top: 14px; }`;
+  a { color: inherit; }
+  [hidden] { display: none; }
+  button:disabled { opacity: .55; cursor: default; }
+  .small { margin: 14px 0 0; font-size: 13px; line-height: 1.45; color: light-dark(#5f5e5a, #b6b4ac); }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .row button { flex: 1 1 150px; width: auto; margin: 0; }
+  .quiet { padding: 10px 12px; border: 1px solid light-dark(#c9c6bb, #55534d); background: transparent; color: inherit; font-size: 15px; }`;
 
 export const page = (title, body) => `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(title)}</title><style>${style}</style></head>

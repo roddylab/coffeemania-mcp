@@ -1,15 +1,17 @@
 import { rm } from "node:fs/promises";
 import { readPrivate, writePrivate } from "./private-file.mjs";
 
-// Вход в Кофеманию в одном файле: токен сайта, имя аккаунта и выбранное место.
-// Он открывает весь аккаунт, поэтому файл доступен только владельцу.
+// Вход в Кофеманию в одном файле: токен приложения, номер этой программы для
+// Кофемании (deviceId), имя аккаунта и выбранное место. Он открывает весь
+// аккаунт, поэтому файл доступен только владельцу.
 export function createSessionStore(path) {
   const save = (session) => writePrivate(path, session);
   const load = () => readPrivate(path);
 
   async function read() {
     const saved = await load();
-    return saved?.token ? saved : null;
+    // В первой версии хранился вход сайта: приложение его не знает.
+    return saved?.token && saved.deviceId ? saved : null;
   }
 
   return {

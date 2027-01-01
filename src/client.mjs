@@ -1,17 +1,22 @@
 import { loginHint } from "./paths.mjs";
 
-// Запросы к сайту Кофемании. API неофициальный: пути и формы ответов сняты с
-// coffeemania.ru в январе 2027 года. Вход пользователя (Authorization без слова
-// Bearer) уходит только на этот адрес, перенаправления не выполняются.
+// Запросы к Кофемании. Оба API неофициальные, формы сняты в январе 2027 года:
+// - сайт coffeemania.ru, только открытые данные: рестораны, меню, часы;
+// - сервер приложения back01.coffeemania.in: вход по SMS, адреса, корзина,
+//   заказы и привязанные карты. Корзина, заказы и карты приложения на сайте не
+//   видны, поэтому всё личное идет только сюда.
+// Вход пользователя уходит только на сервер приложения, перенаправления не
+// выполняются.
 
-// Клиент называет себя программой, а не браузером. Если сайт попросит
-// подтвердить, что запросы отправляет не робот, инструмент скажет об этом.
+// Клиент называет себя программой, а не приложением и не браузером. Если
+// Кофемания попросит подтвердить, что запросы отправляет не робот, инструмент
+// скажет об этом.
 const clientUserAgent = "Mozilla/5.0 (compatible; personal-assistant/1.0)";
 const requestTimeoutMs = 20_000;
 
 export const coffeemaniaOrigin = "https://coffeemania.ru";
+export const coffeemaniaAppOrigin = "https://back01.coffeemania.in";
 const requestGapMs = 250;
-const maxPaymentHops = 4;
 
 // Ошибка с понятным пользователю текстом. code: session (нет входа), captcha,
 // address (не выбрано, куда), not_found, rejected, unavailable.
@@ -22,40 +27,40 @@ export class CoffeemaniaError extends Error {
   }
 }
 
-// Причина отказа словами сайта: { errors: [{ title, detail }] } или
-// { violations: [{ message }] }; у 401 errors — один объект.
-function refusalText(payload) {
-  const list = [payload?.errors, payload?.violations].flat().filter(Boolean);
-  return [...new Set(list.map((item) => String(item.detail || item.message || item.title || "").trim()).filter(Boolean))].join("; ").slice(0, 300);
+// Причина отказа словами сервера. Сайт отвечает { errors: [{ title, detail }] },
+// приложение — { detail } или { поле: ["причина"] }.
+const wordless = new Set(["code", "status", "type", "id", "href"]);
+const generic = new Set(["", "detail", "message", "title", "errors", "error", "violations", "non_field_errors", "description"]);
+
+function reasons(value, field = "", depth = 0) {
+  if (typeof value === "string") return value.trim() ? [generic.has(field) ? value.trim() : `${field}: ${value.trim()}`] : [];
+  if (!value || typeof value !== "object" || depth > 4) return [];
+  if (Array.isArray(value)) return value.flatMap((item) => reasons(item, field, depth + 1));
+  return Object.entries(value).flatMap(([key, item]) => (wordless.has(key) ? [] : reasons(item, generic.has(key) ? field : key, depth + 1)));
 }
+
+const refusalText = (payload) => [...new Set(reasons(payload))].join("; ").slice(0, 300);
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// token пуст — открытые данные: рестораны, меню, блюда.
-export function createCoffeemaniaClient({ token = "", fetchImpl = globalThis.fetch, gapMs = requestGapMs }) {
+function createClient({ base, headers = {}, fetchImpl = globalThis.fetch, gapMs = requestGapMs }) {
   let queue = Promise.resolve();
 
-  async function open(url, init) {
+  async function send(method, path, { body, query, headers: extra = {} } = {}) {
+    const url = new URL(`${base}${path}`);
+    for (const [key, value] of Object.entries(query || {})) if (value != null) url.searchParams.set(key, String(value));
+    let response;
     try {
-      return await fetchImpl(url, { ...init, redirect: "manual", signal: AbortSignal.timeout(requestTimeoutMs) });
+      response = await fetchImpl(url.href, {
+        method,
+        headers: { "User-Agent": clientUserAgent, Accept: "application/json", ...headers, ...extra, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        redirect: "manual",
+        signal: AbortSignal.timeout(requestTimeoutMs),
+      });
     } catch {
       throw new CoffeemaniaError("Кофемания не ответила. Попробуйте ещё раз.", "unavailable");
     }
-  }
-
-  async function send(method, path, { body, query, patch = false } = {}) {
-    const url = new URL(`/api/v1/${path}`, coffeemaniaOrigin);
-    for (const [key, value] of Object.entries(query || {})) if (value != null) url.searchParams.set(key, String(value));
-    const response = await open(url.href, {
-      method,
-      headers: {
-        "User-Agent": clientUserAgent,
-        Accept: "application/json",
-        ...(token ? { Authorization: token } : {}),
-        ...(body === undefined ? {} : { "Content-Type": patch ? "application/merge-patch+json" : "application/json" }),
-      },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
     let payload = null;
     try {
       const text = await response.text();
@@ -63,8 +68,8 @@ export function createCoffeemaniaClient({ token = "", fetchImpl = globalThis.fet
     } catch {
       payload = null;
     }
-    if (/showcaptcha/i.test(response.headers.get("location") || "") || payload?.type === "captcha") {
-      throw new CoffeemaniaError("Сайт Кофемании просит подтвердить, что запросы отправляет не робот. Не повторяйте запрос подряд: продолжите в приложении или попробуйте позже.", "captcha");
+    if (/captcha/i.test(response.headers.get("location") || "") || payload?.type === "captcha") {
+      throw new CoffeemaniaError("Кофемания просит подтвердить, что запросы отправляет не робот. Не повторяйте запрос подряд: продолжите в приложении или попробуйте позже.", "captcha");
     }
     if (response.status === 401) throw new CoffeemaniaError(`Кофемания завершила вход. ${loginHint}`, "session");
     if (response.status === 404) throw new CoffeemaniaError("В Кофемании этого нет: проверьте номер блюда, ресторана или заказа.", "not_found");
@@ -74,37 +79,31 @@ export function createCoffeemaniaClient({ token = "", fetchImpl = globalThis.fet
       // status нужен заказу: нечитаемый ответ 200 ещё не значит, что его нет.
       throw Object.assign(new CoffeemaniaError(reason ? `Кофемания отказала: ${reason}` : `Кофемания ответила ошибкой ${response.status}.`), { status: response.status });
     }
-    return payload?.data ?? payload;
+    return { payload, headers: response.headers };
   }
 
   // Запросы идут по очереди: корзина одна.
-  function queued(action) {
-    const result = queue.then(action);
+  return function queued(...args) {
+    const result = queue.then(() => send(...args));
     queue = result.catch(() => {}).then(() => wait(gapMs));
     return result;
-  }
-
-  // Открывает оплату заказа так же, как сайт: адресом /pay/index. ЭТО МОЖЕТ
-  // СРАЗУ СПИСАТЬ ДЕНЬГИ, если сайт знает карту, поэтому вызывается один раз и
-  // только после подтверждения заказа пользователем, никогда ради статуса. Вход
-  // пользователя стоит в самом адресе, поэтому сервер проходит перенаправления
-  // сайта сам и возвращает только адрес банка; null — сайт обошёлся без банка
-  // или адрес негодный, тогда ответ даёт состояние заказа.
-  async function startPayment(orderId) {
-    let url = new URL(`/pay/index?${new URLSearchParams({ orderId: String(orderId), token })}`, coffeemaniaOrigin);
-    for (let hop = 0; hop < maxPaymentHops; hop += 1) {
-      const response = await open(url.href, { method: "GET", headers: { "User-Agent": clientUserAgent, Accept: "text/html" } });
-      await response.body?.cancel().catch(() => {});
-      const location = response.headers.get("location");
-      if (response.status < 300 || response.status >= 400 || !location) return null;
-      url = new URL(location, url);
-      if (url.origin !== coffeemaniaOrigin) return url.protocol === "https:" && !/showcaptcha/i.test(url.href) && !url.href.includes(token) ? url.href : null;
-    }
-    return null;
-  }
-
-  return {
-    request: (method, path, options) => queued(() => send(method, path, options)),
-    startPayment: (orderId) => queued(() => startPayment(orderId)).catch(() => null),
   };
+}
+
+// Открытые данные сайта, вход не нужен.
+export function createCoffeemaniaSite({ fetchImpl, gapMs } = {}) {
+  const send = createClient({ base: `${coffeemaniaOrigin}/api/v1/`, fetchImpl, gapMs });
+  return { request: async (...args) => { const { payload } = await send(...args); return payload?.data ?? payload; } };
+}
+
+// Сервер приложения. token пуст до входа; deviceId — номер этой программы для
+// Кофемании, он выдаётся при входе и дальше не меняется.
+export function createCoffeemaniaApp({ token = "", deviceId, fetchImpl, gapMs }) {
+  const send = createClient({
+    base: `${coffeemaniaAppOrigin}/api/v5/`,
+    headers: { "x-device-id": deviceId, ...(token ? { Authorization: `Token ${token}` } : {}) },
+    fetchImpl,
+    gapMs,
+  });
+  return { send, request: async (...args) => (await send(...args)).payload };
 }

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createAccess } from "./access.mjs";
 import { createCoffeemania } from "./coffeemania.mjs";
 import { createHttpServer, parsePublicUrl } from "./http.mjs";
-import { defaultLoginPort, startLogin } from "./login.mjs";
+import { defaultLoginPort, signOut, startLogin } from "./login.mjs";
 import { createMcpServer, serveStdio } from "./mcp.mjs";
 import { cliPath, command, dataDir, nodePath } from "./paths.mjs";
 import { createSessionStore } from "./session-store.mjs";
@@ -22,7 +22,7 @@ const help = `coffeemania-mcp ${version}
   config   показать настройки для клиента MCP
   http     запустить сервер в интернете: для телефона и сайтов
   access   выдать новый код доступа к нему и отключить прежние подключения
-  logout   удалить вход с этого компьютера
+  logout   выйти из Кофемании и удалить вход с этого компьютера
 
 Без команды запускается сервер MCP через stdio: так его вызывает клиент рядом.
 
@@ -54,13 +54,13 @@ const commands = {
     const { url, done } = await startLogin({ store, port: Number(process.env.LOGIN_PORT || defaultLoginPort) });
     print(`Откройте в браузере страницу входа:\n\n${url}\n\nЖду вход. Прервать: Ctrl+C`);
     const account = await done;
-    print(`\nГотово, вы вошли: ${account}.\nВход сохранён в ${store.path}. Он открывает ваш аккаунт Кофемании: никому не передавайте этот файл.\n`);
+    print(`\nГотово, вы вошли: ${account}.\nВход сохранён в ${store.path}. Он открывает ваш аккаунт Кофемании и оплату привязанной картой: никому не передавайте этот файл.\n`);
     showConfig();
   },
   config: showConfig,
   async logout() {
-    const removed = await store.remove();
-    print(removed ? "Вход удалён с этого компьютера." : "Входа на этом компьютере нет.");
+    const { removed, ended } = await signOut({ store });
+    print(!removed ? "Входа на этом компьютере нет." : ended ? "Вы вышли из Кофемании, вход удалён с этого компьютера." : "Вход удалён с этого компьютера, но Кофемания не ответила и могла его не завершить.");
   },
   async access() {
     const code = await access.reset();
