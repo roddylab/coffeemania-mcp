@@ -67,7 +67,7 @@ function consentPage({ client, redirect, fields, error }) {
   const place = target.protocol === "https:" ? target.host : isLoopback(target) ? "программу на этом компьютере" : `приложение ${target.protocol}//`;
   const hidden = Object.entries(fields).map(([name, value]) => `<input type="hidden" name="${escape(name)}" value="${escape(value)}">`).join("");
   return page("Подключить Кофеманию", `
-<p>Подключение запросил клиент «${escape(client.name)}». Он сможет менять корзину и заказывать с вашей карты.</p>
+<p>Подключение запросил клиент «${escape(client.name)}». Он сможет менять корзину и заказывать от вашего имени.</p>
 <p>После подтверждения вы вернётесь на <strong>${escape(place)}</strong>. Если вы не начинали подключение или адрес незнаком, закройте страницу.</p>
 <form method="post" action="/oauth/authorize">${hidden}
 <label for="code">Код доступа</label>

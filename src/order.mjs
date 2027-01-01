@@ -3,8 +3,9 @@ import { CoffeemaniaError } from "./client.mjs";
 import { cartItem, closedSlot, compact, hoursOf, isOpen, momentText, orderLink, parseDeliverAt, payable, paymentState, photoOf, plain } from "./rules.mjs";
 
 // Заказ в Кофемании. Как и на сайте, сначала создаётся заказ, затем открывается
-// оплата: с привязанной карты деньги могут списаться сразу, иначе пользователь
-// платит сам на странице банка. Данные карты через программу не проходят.
+// оплата: пользователь платит сам на странице банка. Карту, привязанную в
+// приложении, сайт не видит (проверено на заказе 01.01.2027), но если он всё же
+// спишет деньги сам, ответ это скажет. Данные карты через программу не проходят.
 // Поэтому подтверждение заказа — это и согласие на оплату: заказ уходит только
 // по одноразовому предпросмотру, который пользователь подтвердил, а перед
 // отправкой программа заново спрашивает Кофеманию и сверяет состав, адрес и
@@ -15,7 +16,7 @@ const hourMs = 60 * 60 * 1000;
 const maxOrdersPerHour = 3;
 const onlineCard = 1;
 const maxCommentLength = 500;
-const payMethod = "привязанная карта или ссылка банка";
+const payMethod = "оплата по ссылке банка";
 const paymentPolls = 4;
 
 const sameSum = (a, b) => Math.abs(a - b) < 0.005;
@@ -74,7 +75,7 @@ export function createOrders({ maxOrderRub, pollDelayMs = 2000, now, call, place
     };
   }
 
-  // Оплата могла пройти сразу с привязанной карты: спрашиваем сам заказ.
+  // Оплата могла пройти и без страницы банка: спрашиваем сам заказ.
   async function isPaid(orderId, polls) {
     for (let attempt = 0; attempt < polls; attempt += 1) {
       const order = await call("GET", `me/orders/${orderId}`).catch(() => null);
