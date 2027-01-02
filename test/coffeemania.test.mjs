@@ -14,7 +14,7 @@ test("the place decides the restaurant and the menu", async (t) => {
   // Последние использованные адреса — первыми, навынос не считается.
   shop.history = [{ pk: 3, address: 5, created: "2027-01-01T15:00:00", delivery_info: { method: { isPickup: true } } }, { pk: 2, address: 6, created: "2026-12-31T13:58:00", delivery_info: {} }];
   assert.deepEqual((await call("list_addresses")).addresses.map((item) => [item.address_id, item.last_order]), [["6", "2026-12-31"], ["7", undefined], ["5", undefined]]);
-  assert.match((await call("set_delivery", {})).error, /что-то одно/);
+  assert.match((await call("set_delivery", {})).error, /address_id для доставки или restaurant_id/);
   assert.match((await call("set_delivery", { address_id: "404" })).error, /нет/);
   assert.match((await call("set_delivery", { address_id: "../me" })).error, /только цифры/);
   assert.deepEqual((await call("set_delivery", { address_id: "5" })).chosen, { type: "delivery", restaurant: "Мосфильмовская", address: "Москва ул Тверская д 1, подъезд 2, этаж 3, кв. или офис 12", courier_comment: "Позвонить за 5 минут" });
@@ -48,6 +48,38 @@ test("the place decides the restaurant and the menu", async (t) => {
   shop.offers = [];
   shop.clock += 5 * 60_000;
   assert.match((await call("set_delivery", { address_id: "5" })).error, /не доставляет/);
+});
+
+test("the restaurant is chosen once, together with the address, and nobody swaps it", async (t) => {
+  const { shop, store, call } = await signedIn(t);
+  const choice = async () => (await store.read()).choice;
+  await call("set_delivery", { address_id: "5" });
+  assert.deepEqual(await choice(), { type: "delivery", addressId: "5", restaurantId: "195" });
+
+  // Первым стал другой ресторан: остаётся выбранный, и повторный выбор того же
+  // адреса его не меняет.
+  shop.offers = [278, 195];
+  shop.clock += 5 * 60_000;
+  await call("add_to_cart", { items: [syrniki] });
+  assert.equal((await call("checkout")).place_name, "Мосфильмовская");
+  assert.equal((await call("set_delivery", { address_id: "5" })).chosen.restaurant, "Мосфильмовская");
+  const preview = await call("checkout");
+  assert.equal((await call("place_order", confirmation(preview))).paid, true);
+  assert.equal(shop.history[0].delivery_info.deliveryServiceUnit, 195);
+
+  // Выбранный перестал возить: отказ с вариантами, пока решает пользователь.
+  shop.offers = [278];
+  shop.clock += 5 * 60_000;
+  for (const [tool, args] of [["get_menu", {}], ["add_to_cart", { items: [syrniki] }], ["set_delivery", { address_id: "5" }]]) assert.match((await call(tool, args)).error, /Выбранный ресторан «Мосфильмовская» сейчас не доставляет.*set_delivery с address_id и restaurant_id/, tool);
+  assert.equal((await call("set_delivery", { address_id: "5", restaurant_id: "278" })).chosen.restaurant, "Белая площадь");
+  assert.equal((await choice()).restaurantId, "278");
+
+  // Выбор, сделанный до закрепления, закрепляется при первом обращении.
+  shop.offers = [195, 278];
+  shop.clock += 5 * 60_000;
+  await store.save({ ...await store.read(), choice: { type: "delivery", addressId: "5" } });
+  await call("status");
+  assert.equal((await choice()).restaurantId, "195");
 });
 
 test("the cart is checked before anything is added", async (t) => {
@@ -113,14 +145,16 @@ test("a confirmed order is created and paid once with the confirmed card", async
     const placed = await confirm();
     assert.deepEqual([placed.order_id, placed.number, placed.to_pay, placed.paid, placed.card, placed.warning, placed.payment_link], ["77", "7800077", 3975, true, "VISA 1234", undefined, undefined], pay);
     assert.match(placed.next, /оплачен картой VISA 1234/);
-    assert.deepEqual(shop.seat, { delivery_type: "delivery", restaurant: 195, cart_type: "regular", address: 5 });
+    assert.deepEqual(shop.seat, { delivery_type: "delivery", restaurant: 195, address: 5 }, "the order leaves from the confirmed restaurant");
+    assert.ok(!shop.requests.some((item) => item.path === "cart/" && item.method === "POST"), "that request resets the restaurant");
     assert.deepEqual(shop.orders, [{ cart_type: "regular", delivery_type: "delivery", address: 5, delivery_time: "", analytics_estimated_delivery_time: "через 43 мин", client_name: "Анна Смирнова", phone_number: phone, email: "a@b.test", payment_delivery: true, loyalty_amount: 0, wallet_amount: 0, change_from: 0, guest_count: 0, contact_me: true, need_cutlery: false, need_bread: false, leave_it_at_the_door: false, is_ordered_from_airport_interface: false, consents: { document_set_id: 2, order_terms: true } }]);
     assert.deepEqual(shop.payments, [{ payment_provider: "sber_async", payment_type: 1, card_id: 501, require_card_binding: false, email: "a@b.test" }]);
     assert.match((await confirm()).error, /устарел/, "one preview places one order");
     for (const id of ["77", "7800077"]) assert.equal((await call("order_status", { order_id: id })).paid, true);
     assert.deepEqual([shop.orders.length, shop.payments.length], [1, 1], "asking about the order never pays for it");
     const [past] = (await call("order_history")).orders;
-    assert.deepEqual([past.address, past.items[0].variant_id, past.items[0].extra_ids, past.items[0].comment], ["Москва ул Тверская д 1", "8820", ["8524"], "погорячее"], "enough to repeat the order");
+    assert.deepEqual([past.address, past.items[0].variant_id, past.items[0].extra_ids, past.items[0].comment], ["Москва ул Тверская д 1, Квартира: 12, этаж: 3", "8820", ["8524"], "погорячее"], "enough to repeat the order");
+    assert.equal(past.restaurant, "Мосфильмовская");
   }
 });
 
@@ -158,7 +192,7 @@ test("an order that differs from the confirmed one is not paid", async (t) => {
     [{ address: 6 }, /другой адрес/],
     [{ items: [] }, /другой состав/],
     [{ is_asap: false }, /другое время/],
-    [{ delivery_info: { method: { isPickup: false }, deliveryServiceUnit: 278, leaveAtTheDoor: false } }, /другой ресторан/],
+    [{ delivery_info: { method: { isPickup: false }, deliveryServiceUnit: 278, leaveAtTheDoor: false } }, /другой ресторан вместо «Мосфильмовская»/],
   ]) {
     const { shop, confirm } = await readyToOrder(t);
     shop.created = created;
@@ -189,6 +223,12 @@ test("anything that differs from the preview stops the order", async (t) => {
   const fresh = await call("checkout");
   shop.items[0].count = 5;
   assert.match((await call("place_order", confirmation(fresh))).error, /больше лимита|изменились/);
+  // Ресторан не закрепился за корзиной: заказ не создаётся вовсе.
+  const loose = await readyToOrder(t);
+  loose.shop.looseSeat = true;
+  loose.shop.seat.restaurant = 278;
+  assert.match((await loose.confirm()).error, /не закрепила.*заказ не отправлен/);
+  assert.equal(loose.shop.orders.length, 0);
   const late = await readyToOrder(t);
   late.shop.clock += 11 * 60_000;
   assert.match((await late.confirm()).error, /устарел/);
@@ -248,8 +288,9 @@ test("limits, hours and dishes that are gone", async (t) => {
   shop.byOperator = true;
   await refused(/назначает оператор/);
   shop.byOperator = false;
+  // Другой ресторан сам не подставляется, даже если Кофемания предлагает его.
   shop.offers = [278];
-  assert.equal((await call("checkout")).place_name, "Белая площадь", "Coffeemania may send the order from another restaurant");
+  await refused(/Выбранный ресторан «Мосфильмовская» сейчас не доставляет.*«Белая площадь» \(restaurant_id 278\)/);
   shop.offers = [195];
 
   await refused(/13:30/, { deliver_at: "завтра" });
@@ -260,7 +301,7 @@ test("limits, hours and dishes that are gone", async (t) => {
   const pickup = await call("checkout", { deliver_at: "2027-01-02T12:00" });
   assert.deepEqual([pickup.delivery, pickup.delivery_cost, pickup.total, pickup.address], ["Заберёте сами", undefined, 3490, "ул. Мосфильмовская, д. 1"]);
   assert.equal((await call("place_order", confirmation(pickup))).paid, true);
-  assert.deepEqual([shop.seat, "address" in shop.orders[0]], [{ delivery_type: "takeaway", restaurant: 195, cart_type: "regular" }, false]);
+  assert.deepEqual([shop.seat, "address" in shop.orders[0]], [{ delivery_type: "takeaway", restaurant: 195, address: 5 }, false]);
 });
 
 test("no more than three orders an hour", async (t) => {

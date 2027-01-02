@@ -39,11 +39,11 @@ export const visa = { id: 501, masked_pan: "4111********1234", card_type: "VISA"
 export const mir = { id: 502, masked_pan: "2200********1020", card_type: "MIR", is_latest: true, is_sbp: false };
 
 export function fakeCoffeemania() {
-  const state = { requests: [], alive: true, sms: [], logins: 0, logouts: 0, items: [], flags: { cutlery: true, bread: false }, seat: null, nextId: 100, orders: [], orderReply: null, created: {}, payments: [], payReply: null, pay: "now", precheck: {}, cost: 48500, offers: [195], cards: [visa, mir], history: [], captcha: false };
+  const state = { requests: [], alive: true, sms: [], logins: 0, logouts: 0, items: [], flags: { cutlery: true, bread: false }, seat: { restaurant: 278, delivery_type: "delivery", address: null }, nextId: 100, orders: [], orderReply: null, created: {}, payments: [], payReply: null, pay: "now", precheck: {}, cost: 48500, offers: [195], cards: [visa, mir], history: [], captcha: false };
   const respond = (status, body, headers = {}) => new Response(status === 204 ? null : typeof body === "string" ? body : JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
   const unit = (item) => item.amount + item.modifiers.reduce((sum, modifier) => sum + modifier.amount, 0);
   const sum = () => state.items.reduce((total, item) => total + unit(item) * item.count, 0);
-  const cartOf = () => ({ id: 1, cart_type: "regular", items: state.items.map((item) => ({ ...item, total: unit(item) * item.count })), amount: sum(), is_need_cutlery: state.flags.cutlery, is_need_bread: state.flags.bread });
+  const cartOf = () => ({ id: 1, cart_type: "regular", items: state.items.map((item) => ({ ...item, total: unit(item) * item.count })), amount: sum(), is_need_cutlery: state.flags.cutlery, is_need_bread: state.flags.bread, delivery_type: state.seat.delivery_type, delivery_from: { pk: state.seat.restaurant }, address: state.seat.address });
   const addressOf = (pk) => ({ pk, address_as_string: pk === 5 ? "Россия г Москва ул Тверская д 1" : `Россия г Москва ул Лесная д ${pk}`, porch: pk === 5 ? "2" : "", floor: "3", flat: "12", intercom: "", comment: pk === 5 ? "Позвонить за 5 минут" : "" });
   const offersOf = () => state.offers.map((department) => ({ department_number: department, cost: { cost: state.cost, cost_set_by_dispatcher: state.byOperator === true } }));
   const site = (url) => {
@@ -93,10 +93,12 @@ export function fakeCoffeemania() {
     if (address) return ["5", "6", "7"].includes(address) ? respond(200, { ...addressOf(Number(address)), restaurants: offersOf() }) : respond(404, { detail: "Not found." });
     if (path === "cart/") {
       if (method === "GET") return respond(200, cartOf());
-      if (method === "POST") { state.seat = body; return respond(202, {}); }
+      // Как приложение: POST сбрасывает ресторан на ресторан по умолчанию.
+      if (method === "POST") { state.seat = { ...state.seat, restaurant: 278 }; return respond(202, {}); }
       if (method === "PATCH") Object.assign(state.flags, { cutlery: body.is_need_cutlery, bread: body.is_need_bread });
       if (method === "DELETE") state.items = state.items.filter((item) => item.id !== body.id);
       // Как приложение: одинаковые позиции складываются, количество только растёт.
+      if (method === "PUT") state.seat.restaurant = Number(entry.query.delivery_from);
       if (method === "PUT" && !state.deafCart) for (const line of body) {
         const found = dishes.get(line.sku);
         const same = state.items.find((item) => item.sku === line.sku && item.comment === line.comment && item.modifiers.map((modifier) => modifier.sku).join() === line.modifiers.map((modifier) => modifier.sku).join());
@@ -108,6 +110,7 @@ export function fakeCoffeemania() {
     }
     if (path === "order/pre/check/") {
       const pickup = body.delivery_type === "takeaway";
+      if (!state.looseSeat) state.seat = { restaurant: body.restorant, delivery_type: body.delivery_type, address: body.address ?? state.seat.address };
       return respond(200, { amount: sum(), amount_with_discount: sum() + (state.flags.cutlery ? 5000 : 0), is_need_cutlery: state.flags.cutlery, cutlery_price: 5000, is_need_bread: state.flags.bread, bread_price: 0, payment_provider: "sber_async", delivery_time: { minutes: pickup ? 20 : 43 }, intervals: { delivery: slotsFrom("12:00"), takeaway: slotsFrom("12:00") }, min_amount_for_cart: { min_amount: 0 }, delivery_type_action: { is_disabled: false }, loyalty: { max_bonus_charge: 333, bonus_accumulation: 350 }, items_available_extended: state.items.map((item) => ({ id: item.id, sku: item.sku, available: true, description: "Блюдо доступно" })), ...(pickup ? {} : { address: { ...addressOf(body.address), restaurants: offersOf() } }), ...state.precheck });
     }
     if (path === "sber/card/") return respond(200, state.cards);
@@ -117,7 +120,7 @@ export function fakeCoffeemania() {
       if (state.orderReply) return respond(...state.orderReply);
       const pickup = body.delivery_type === "takeaway";
       const total = sum() + (pickup ? 0 : state.cost) + (body.need_cutlery ? 5000 : 0);
-      const order = { pk: 77, order_number: 7800077, created: "2027-01-01T10:00:00.123400", fulfillment_status: 0, is_paid: false, is_asap: body.delivery_time === "", amount: sum(), amount_with_discount: total, delivery_price: pickup ? 0 : state.cost, cutlery_amount: body.need_cutlery ? 5000 : 0, address: body.address ?? null, payment: null, loyalty_payment: body.loyalty_amount ? { payed: body.loyalty_amount * 100 } : null, payment_deadline: "2027-01-01T10:20:00.123400", delivery_info: { method: { isPickup: pickup }, deliveryServiceUnit: state.seat.restaurant, leaveAtTheDoor: body.leave_it_at_the_door, deliveryDate: body.delivery_time, publicPartOfAddress: "Россия г Москва ул Тверская д 1, Подъезд: -" }, options: { delivery_time: body.delivery_time }, items: cartOf().items, ...state.created };
+      const order = { pk: 77, order_number: 7800077, created: "2027-01-01T10:00:00.123400", fulfillment_status: 0, is_paid: false, is_asap: body.delivery_time === "", amount: sum(), amount_with_discount: total, delivery_price: pickup ? 0 : state.cost, cutlery_amount: body.need_cutlery ? 5000 : 0, address: body.address ?? null, payment: null, loyalty_payment: body.loyalty_amount ? { payed: body.loyalty_amount * 100 } : null, payment_deadline: "2027-01-01T10:20:00.123400", delivery_info: { method: { isPickup: pickup }, deliveryServiceUnit: state.seat.restaurant, leaveAtTheDoor: body.leave_it_at_the_door, deliveryDate: body.delivery_time, publicPartOfAddress: "Россия г Москва ул Тверская д 1", privatePartOfAddress: "Подъезд: -, Квартира: 12, этаж: 3, домофон: -" }, options: { delivery_time: body.delivery_time }, items: cartOf().items, ...state.created };
       state.history = [order, ...state.history];
       state.items = [];
       return respond(202, order);

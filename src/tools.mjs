@@ -35,7 +35,7 @@ function orderCard({ preview: order, validUntil, photos }, { cards = false } = {
 
 export const instructions = [
   "Рестораны Кофемании в личном аккаунте пользователя: меню, корзина, доставка и навынос, баллы, история заказов.",
-  "Порядок: status показывает, куда выбрана доставка, баллы и корзину. Если место не выбрано — list_addresses или list_restaurants (навынос), затем set_delivery: от него зависят ресторан, меню и наличие. get_menu ищет блюда, get_dish — состав, аллергены, варианты и добавки; корзина — add_to_cart, get_cart, set_cart_quantity.",
+  "Порядок: status показывает, куда выбрана доставка, баллы и корзину. Если место не выбрано — list_addresses или list_restaurants (навынос), затем set_delivery: от него зависят ресторан, меню и наличие. Ресторан закрепляется за адресом: не меняйте его сами и не предлагайте другой ради блюда; если он сейчас не доставляет, спросите пользователя. get_menu ищет блюда, get_dish — состав, аллергены, варианты и добавки; корзина — add_to_cart, get_cart, set_cart_quantity.",
   "Часто пользователь хочет повторить прошлый заказ: order_history даёт product_id, variant_id, extra_ids и пожелания, их можно сразу передать в add_to_cart.",
   "Если блюду нужен вариант (choose_variant), спросите пользователя, а не выбирайте сами. После изменения корзины покажите, что в ней лежит, и суммы из ответа: сами их не считайте. Меняйте место и корзину только по просьбе пользователя; clear_cart сначала подтвердите, если корзину собирали не вы.",
   "Заказ: сначала checkout; пользователь должен увидеть все позиции, адрес, время, комментарии, карту и итог, как их показать, сказано в reply_hint. Дождитесь явного согласия именно на этот заказ, затем place_order с теми же значениями. Просьба «закажи» в начале разговора — ещё не согласие на итог. Если что-то изменилось, покажите новый предпросмотр.",
@@ -98,17 +98,17 @@ const list = [{
 }, {
   name: "set_delivery",
   title: "Выбрать доставку или навынос",
-  description: "Выбирает, куда везти (address_id из list_addresses) или откуда пользователь заберёт заказ (restaurant_id из list_restaurants). От этого зависят ресторан, меню и цена доставки. Запоминается до следующего выбора.",
+  description: "Выбирает, куда везти (address_id из list_addresses) или откуда пользователь заберёт заказ (restaurant_id из list_restaurants). От этого зависят ресторан, меню и цена доставки. Ресторан доставки выбирается один раз вместе с адресом и дальше не меняется. Запоминается до следующего выбора.",
   inputSchema: {
     type: "object",
     properties: {
       address_id: { type: "string", maxLength: 50, description: "Доставка: address_id из list_addresses." },
-      restaurant_id: { type: "string", maxLength: 50, description: "Навынос: restaurant_id из list_restaurants." },
+      restaurant_id: { type: "string", maxLength: 50, description: "Без address_id — навынос из этого ресторана. Вместе с address_id — доставка на адрес именно из него, только если пользователь сам попросил сменить ресторан." },
     },
   },
   annotations: write({ idempotent: true }),
   async handler(args, coffeemania) {
-    if (Boolean(args.address_id) === Boolean(args.restaurant_id)) fail("Укажите что-то одно: address_id для доставки или restaurant_id для навынос");
+    if (!args.address_id && !args.restaurant_id) fail("Укажите address_id для доставки или restaurant_id для навынос");
     return { chosen: await coffeemania.setDelivery({ addressId: args.address_id, restaurantId: args.restaurant_id }) };
   },
 }, {

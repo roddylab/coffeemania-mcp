@@ -184,7 +184,8 @@ export const pointsSpent = (order) => (order.loyalty_payment ? order.loyalty_pay
 // К оплате: блюда, доставка и приборы минус баллы (балл — рубль).
 export const payable = (order) => rubles(Math.max(0, (order.amount_with_discount || 0) - 100 * pointsSpent(order)));
 
-export function orderView(order, now) {
+// restaurant — название ресторана заказа, если оно известно.
+export function orderView(order, now, restaurant = "") {
   const active = !finished.has(order.fulfillment_status);
   const info = order.delivery_info || {};
   const pickup = Boolean(info.method?.isPickup);
@@ -198,8 +199,10 @@ export function orderView(order, now) {
       created: appTime(order.created) ? momentText(appTime(order.created)) : null,
       status: active && !order.is_paid ? "не оплачен" : statuses[order.fulfillment_status] || "в работе",
       type: pickup ? "навынос" : "доставка",
-      // «…, Подъезд: -, Квартира: 24»: незаполненное не показываем.
-      address: pickup ? null : plain(info.publicPartOfAddress || info.address).replace(/^Россия\s+(г\s+)?/, "").replace(/,\s*[^,:]+:\s*-(?=,|$)/g, ""),
+      restaurant: plain(restaurant),
+      // «…, Подъезд: -, Квартира: 24»: незаполненное не показываем. У нового
+      // заказа дом и квартира приходят отдельно.
+      address: pickup ? null : plain([info.publicPartOfAddress || info.address, info.publicPartOfAddress ? info.privatePartOfAddress : null].filter(Boolean).join(", ")).replace(/^Россия\s+(г\s+)?/, "").replace(/,\s*[^,:]+:\s*-(?=,|$)/g, ""),
       expected: active && order.is_paid && due ? momentText(due) : null,
       courier: active ? plain(order.courier_info?.name) : null,
       items: (order.items || []).map((item) => {

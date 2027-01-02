@@ -93,6 +93,12 @@ export function createCoffeemania({ store, maxOrderRub, fetchImpl, gapMs, pollDe
   const addresses = () => call("GET", "profile/address/");
   const ordersPage = async (page) => (await call("GET", "order/", { query: { page } }))?.results || [];
 
+  // Ресторан в заказе — номер; без списка ресторанов заказ всё равно виден.
+  async function viewOf(order) {
+    const list = await restaurants().catch(() => []);
+    return orderView(order, now(), list.find((item) => departmentOf(item) === order.delivery_info?.deliveryServiceUnit)?.title);
+  }
+
   // Последние использованные — первыми: дату даёт история заказов.
   async function recentAddresses() {
     const list = await addresses();
@@ -115,13 +121,21 @@ export function createCoffeemania({ store, maxOrderRub, fetchImpl, gapMs, pollDe
   }
 
   // Рестораны, которые везут на этот адрес, в порядке приложения: первый и везёт.
-  async function deliveringRestaurant(offers) {
+  async function deliveringRestaurants(offers) {
     const list = await restaurants();
-    for (const offer of offers || []) {
-      const found = list.find((item) => departmentOf(item) === offer.department_number && !item["is-closed"]);
-      if (found) return found;
-    }
-    throw new CoffeemaniaError("На этот адрес Кофемания сейчас не доставляет. Выберите другой адрес или закажите навынос из ресторана (list_restaurants).");
+    const found = (offers || []).map((offer) => list.find((item) => departmentOf(item) === offer.department_number && !item["is-closed"])).filter(Boolean);
+    if (!found.length) throw new CoffeemaniaError("На этот адрес Кофемания сейчас не доставляет. Выберите другой адрес или закажите навынос из ресторана (list_restaurants).");
+    return found;
+  }
+
+  // Ресторан выбирается один раз, вместе с адресом, и дальше не меняется ни
+  // программой, ни Кофеманией. Не может привезти — заказа нет, решает пользователь.
+  async function chosenRestaurant(department, offers) {
+    const offered = await deliveringRestaurants(offers);
+    const found = offered.find((item) => String(departmentOf(item)) === String(department));
+    if (found) return found;
+    const chosen = (await restaurants()).find((item) => String(departmentOf(item)) === String(department));
+    throw new CoffeemaniaError(`Выбранный ресторан «${plain(chosen?.title) || department}» сейчас не доставляет на этот адрес, а другой сам не подставляется. Спросите пользователя: подождать или сменить ресторан. Сейчас сюда везут: ${offered.map((item) => `«${plain(item.title)}» (restaurant_id ${departmentOf(item)})`).join(", ")}; сменить — set_delivery с address_id и restaurant_id.`, "address");
   }
 
   // Куда везти или откуда забрать: { type, restaurant, address }.
@@ -129,7 +143,7 @@ export function createCoffeemania({ store, maxOrderRub, fetchImpl, gapMs, pollDe
     if (choice?.type === "pickup") return { type: "pickup", restaurant: await pickupRestaurant(choice.restaurantId), address: null };
     if (choice?.type !== "delivery") throw new CoffeemaniaError("Сначала выберите, куда везти или откуда забрать: list_addresses или list_restaurants, затем set_delivery.", "address");
     const id = idOf(choice.addressId, "address_id из list_addresses");
-    return remember(`place:${id}`, 2 * minuteMs, async () => {
+    return remember(`place:${id}:${choice.restaurantId || ""}`, 2 * minuteMs, async () => {
       let address;
       try {
         address = await call("GET", `profile/address/${id}/restaurants/`);
@@ -137,11 +151,19 @@ export function createCoffeemania({ store, maxOrderRub, fetchImpl, gapMs, pollDe
         if (error.code === "not_found") throw new CoffeemaniaError("Такого адреса в аккаунте нет: возьмите address_id из list_addresses.", "address");
         throw error;
       }
-      return { type: "delivery", restaurant: await deliveringRestaurant(address.restaurants), address };
+      const restaurant = choice.restaurantId ? await chosenRestaurant(choice.restaurantId, address.restaurants) : (await deliveringRestaurants(address.restaurants))[0];
+      return { type: "delivery", restaurant, address };
     });
   }
 
-  const place = async () => resolve((await clientOf()).session.choice);
+  async function place() {
+    const { session } = await clientOf();
+    const target = await resolve(session.choice);
+    // Выбор, сделанный до закрепления ресторана: закрепляем при первом же
+    // обращении.
+    if (target.type === "delivery" && !session.choice.restaurantId) await store.update({ ...session, choice: { ...session.choice, restaurantId: String(departmentOf(target.restaurant)) } });
+    return target;
+  }
 
   function placeView({ type, restaurant, address }) {
     return compact({
@@ -154,41 +176,34 @@ export function createCoffeemania({ store, maxOrderRub, fetchImpl, gapMs, pollDe
 
   const cart = async () => call("GET", "cart/", { query: { cart_type: regular } });
 
-  // Расчёт приложения перед оформлением: заказа не создаёт. Ресторан доставки
-  // Кофемания может заменить: тогда расчёт повторяется уже для него.
+  // Расчёт приложения перед оформлением: заказа не создаёт, но закрепляет за
+  // корзиной ресторан и адрес.
   async function quote(target) {
-    let { restaurant } = target;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const data = await call("POST", "order/pre/check/", {
-        body: { ...(target.address ? { address: target.address.pk } : {}), restorant: departmentOf(restaurant), delivery_type: methodOf(target.type), is_airport_interface: false, promo_code: [], cart_type: regular },
-      });
-      const offers = data.address?.restaurants || [];
-      const offer = offers.find((item) => item.department_number === departmentOf(restaurant));
-      if (target.type === "delivery" && !offer) {
-        restaurant = await deliveringRestaurant(offers);
-        continue;
-      }
-      // Приборы и хлеб отмечены в самой корзине: итог считаем без них.
-      const extras = (data.is_need_cutlery ? data.cutlery_price || 0 : 0) + (data.is_need_bread ? data.bread_price || 0 : 0);
-      return {
-        restaurant,
-        items: data.amount || 0,
-        discount: Math.max(0, (data.amount || 0) - ((data.amount_with_discount || 0) - extras)),
-        delivery: target.type === "pickup" ? 0 : offer.cost?.cost_set_by_dispatcher ? null : offer.cost?.cost ?? null,
-        cutlery: data.cutlery_price || 0,
-        bread: data.bread_price || 0,
-        minSum: data.min_amount_for_cart?.min_amount || 0,
-        minutes: Number(data.delivery_time?.minutes) || null,
-        slots: data.intervals?.[methodOf(target.type)] || [],
-        closed: data.delivery_type_action?.is_disabled ? plain(data.delivery_type_action.reason) || "сейчас заказы не принимаются" : null,
-        provider: data.payment_provider || null,
-        maxPoints: Math.floor(Number(data.loyalty?.max_bonus_charge) || 0),
-        earnedPoints: Math.floor(Number(data.loyalty?.bonus_accumulation) || 0),
-        // Чего нет прямо сейчас, по словам приложения.
-        missing: (data.items_available_extended || []).filter((item) => !item.available),
-      };
-    }
-    throw new CoffeemaniaError("Кофемания не назвала ресторан для этого адреса. Попробуйте ещё раз.", "unavailable");
+    const { restaurant } = target;
+    const data = await call("POST", "order/pre/check/", {
+      body: { ...(target.address ? { address: target.address.pk } : {}), restorant: departmentOf(restaurant), delivery_type: methodOf(target.type), is_airport_interface: false, promo_code: [], cart_type: regular },
+    });
+    if (target.type === "delivery") await chosenRestaurant(departmentOf(restaurant), data.address?.restaurants);
+    const offer = data.address?.restaurants?.find((item) => item.department_number === departmentOf(restaurant));
+    // Приборы и хлеб отмечены в самой корзине: итог считаем без них.
+    const extras = (data.is_need_cutlery ? data.cutlery_price || 0 : 0) + (data.is_need_bread ? data.bread_price || 0 : 0);
+    return {
+      restaurant,
+      items: data.amount || 0,
+      discount: Math.max(0, (data.amount || 0) - ((data.amount_with_discount || 0) - extras)),
+      delivery: target.type === "pickup" ? 0 : offer.cost?.cost_set_by_dispatcher ? null : offer.cost?.cost ?? null,
+      cutlery: data.cutlery_price || 0,
+      bread: data.bread_price || 0,
+      minSum: data.min_amount_for_cart?.min_amount || 0,
+      minutes: Number(data.delivery_time?.minutes) || null,
+      slots: data.intervals?.[methodOf(target.type)] || [],
+      closed: data.delivery_type_action?.is_disabled ? plain(data.delivery_type_action.reason) || "сейчас заказы не принимаются" : null,
+      provider: data.payment_provider || null,
+      maxPoints: Math.floor(Number(data.loyalty?.max_bonus_charge) || 0),
+      earnedPoints: Math.floor(Number(data.loyalty?.bonus_accumulation) || 0),
+      // Чего нет прямо сейчас, по словам приложения.
+      missing: (data.items_available_extended || []).filter((item) => !item.available),
+    };
   }
 
   // Что в корзине нельзя заказать: сейчас — по ответу приложения, ко времени —
@@ -328,9 +343,13 @@ export function createCoffeemania({ store, maxOrderRub, fetchImpl, gapMs, pollDe
         });
     },
     async setDelivery({ addressId, restaurantId }) {
-      const choice = restaurantId ? { type: "pickup", restaurantId: String(restaurantId) } : { type: "delivery", addressId: String(addressId) };
-      const target = await resolve(choice);
       const { session } = await clientOf();
+      const before = session.choice;
+      // Тот же адрес — тот же ресторан: смена только по явному restaurant_id.
+      const kept = before?.type === "delivery" && String(before.addressId) === String(addressId) ? before.restaurantId : null;
+      const wanted = addressId ? { type: "delivery", addressId: String(addressId), restaurantId: restaurantId ? String(restaurantId) : kept } : { type: "pickup", restaurantId: String(restaurantId) };
+      const target = await resolve(wanted);
+      const choice = { ...wanted, restaurantId: String(departmentOf(target.restaurant)) };
       if (!await store.update({ ...session, choice })) throw new CoffeemaniaError(`Вход в Кофеманию не выполнен. ${loginHint}`, "session");
       return placeView(target);
     },
@@ -408,7 +427,7 @@ export function createCoffeemania({ store, maxOrderRub, fetchImpl, gapMs, pollDe
         list.push(...found);
         if (found.length < ordersPerPage) break;
       }
-      return list.slice(0, limit).map((order) => orderView(order, now()));
+      return Promise.all(list.slice(0, limit).map(viewOf));
     },
     // Только чтение: оплату здесь не открываем. Пользователь чаще знает номер
     // заказа из приложения, поэтому подходит и он.
@@ -420,7 +439,7 @@ export function createCoffeemania({ store, maxOrderRub, fetchImpl, gapMs, pollDe
         if (!found) throw error;
         return found;
       });
-      const view = orderView(order, now());
+      const view = await viewOf(order);
       return { ...view, ...(view.pay_until ? { note: `Заказ не оплачен. Оплатить его можно в приложении Кофемании до ${view.pay_until}; без оплаты его не начнут готовить.` } : {}) };
     },
   };

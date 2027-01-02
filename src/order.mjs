@@ -102,7 +102,7 @@ export function createOrders({ maxOrderRub, pollDelayMs = 2000, now, call, place
     const list = [];
     if (!Number.isFinite(created.amount_with_discount) || !sameSum(toPay, total)) list.push(`сумма ${rub(toPay)} вместо ${rub(total)}`);
     if (Boolean(info.method?.isPickup) !== pickup) list.push("другой способ получения");
-    if (info.deliveryServiceUnit !== departmentOf(found.restaurant)) list.push("другой ресторан");
+    if (info.deliveryServiceUnit !== departmentOf(found.restaurant)) list.push(`другой ресторан вместо «${plain(found.restaurant.title)}»`);
     if (!pickup && created.address !== target.address.pk) list.push("другой адрес");
     if (!pickup && Boolean(info.leaveAtTheDoor) !== leaveAtDoor) list.push(leaveAtDoor ? "не отмечено «оставить у двери»" : "отмечено «оставить у двери»");
     if ((created.items || []).map(lineKey).sort().join() !== items.map(lineKey).sort().join()) list.push("другой состав");
@@ -194,10 +194,16 @@ export function createOrders({ maxOrderRub, pollDelayMs = 2000, now, call, place
       const profile = await call("GET", "auth/me/");
       if (!profile?.username) throw new CoffeemaniaError("В аккаунте Кофемании нет телефона для заказа. Оформите заказ в приложении.");
       const documents = await call("GET", "refs/documents/");
-      // Ресторан, адрес и приборы заказ берёт из корзины приложения.
-      await call("POST", "cart/", { body: { delivery_type: methodOf(target.type), restaurant: departmentOf(found.restaurant), cart_type: "regular", ...(target.address ? { address: target.address.pk } : {}) } });
-      const seated = await call("PATCH", "cart/", { query: { cart_type: "regular" }, body: { is_need_cutlery: request.cutlery, is_need_bread: request.bread } });
-      if (fingerprint(seated.items || []) !== fingerprint(fresh.items)) throw new CoffeemaniaError("Корзина изменилась после предпросмотра, заказ не отправлен. Вызовите checkout ещё раз.");
+      // Ресторан, адрес и приборы заказ берёт из корзины приложения, а ресторан
+      // и адрес закрепляет за ней расчёт (order/pre/check/), поэтому он идёт
+      // последним. POST cart/ здесь нельзя: он сбрасывает ресторан на
+      // ресторан по умолчанию.
+      await call("PATCH", "cart/", { query: { cart_type: "regular" }, body: { is_need_cutlery: request.cutlery, is_need_bread: request.bread } });
+      const last = await quote(target);
+      const seated = await cart();
+      const moved = seated.delivery_from?.pk !== departmentOf(found.restaurant) || seated.delivery_type !== methodOf(target.type) || (target.address && seated.address !== target.address.pk);
+      if (moved) throw new CoffeemaniaError("Кофемания не закрепила за корзиной выбранный ресторан или адрес, заказ не отправлен и деньги не списаны. Вызовите checkout ещё раз; если повторится, пусть пользователь закажет в приложении Кофемании.");
+      if (fingerprint(seated.items || []) !== fingerprint(fresh.items) || last.delivery !== found.delivery || last.discount !== found.discount) throw new CoffeemaniaError("Корзина или цена изменились после предпросмотра, заказ не отправлен. Вызовите checkout ещё раз.");
       const deliveryTimeText = fresh.at ? `${request.deliverAt}:00` : "";
       // Попытка засчитывается до отправки, повтора нет.
       const attemptAt = now().getTime();
