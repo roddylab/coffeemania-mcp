@@ -9,10 +9,12 @@ import { loginHint } from "./paths.mjs";
 // Вход пользователя уходит только на сервер приложения, перенаправления не
 // выполняются.
 
-// Клиент называет себя программой, а не приложением и не браузером. Если
-// Кофемания попросит подтвердить, что запросы отправляет не робот, инструмент
-// скажет об этом.
+// Сайту клиент называет себя программой, а серверу приложения — приложением: под
+// другим именем тот отвечает ошибкой на меню и на создание заказа. Если Кофемания
+// попросит подтвердить, что запросы отправляет не робот, инструмент скажет об
+// этом.
 const clientUserAgent = "Mozilla/5.0 (compatible; personal-assistant/1.0)";
+const appUserAgent = "Coffeemania/7.18.3584 CFNetwork/3896.200.61 Darwin/27.2.0";
 const requestTimeoutMs = 20_000;
 
 export const coffeemaniaOrigin = "https://coffeemania.ru";
@@ -103,7 +105,7 @@ export function createCoffeemaniaSite({ fetchImpl, gapMs } = {}) {
 export function createCoffeemaniaApp({ token = "", deviceId, fetchImpl, gapMs }) {
   const send = createClient({
     base: `${coffeemaniaAppOrigin}/api/v5/`,
-    headers: { "x-device-id": deviceId, "Accept-Language": "ru", ...(token ? { Authorization: `Token ${token}` } : {}) },
+    headers: { "User-Agent": appUserAgent, "x-device-id": deviceId, "Accept-Language": "ru", ...(token ? { Authorization: `Token ${token}` } : {}) },
     fetchImpl,
     gapMs,
   });

@@ -320,7 +320,7 @@ test("the sign-in goes only to the app's server and never to the chat", async (t
   const { shop, call, confirm } = await readyToOrder(t);
   const replies = [await confirm(), await call("status"), await call("order_history")];
   for (const word of [secret, phone]) assert.ok(!JSON.stringify(replies).includes(word));
-  assert.ok(shop.requests.every((item) => item.redirect === "manual" && /personal-assistant/.test(item.agent)));
+  assert.ok(shop.requests.every((item) => item.redirect === "manual" && (item.host === "coffeemania.ru" ? /personal-assistant/ : /^Coffeemania\/\d/).test(item.agent)));
   assert.ok(shop.requests.filter((item) => item.auth).every((item) => item.host === "back01.coffeemania.in"));
 });
 
