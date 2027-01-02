@@ -114,7 +114,7 @@ test("a confirmed order is created and paid once with the confirmed card", async
     assert.deepEqual([placed.order_id, placed.number, placed.to_pay, placed.paid, placed.card, placed.warning, placed.payment_link], ["77", "7800077", 3975, true, "VISA 1234", undefined, undefined], pay);
     assert.match(placed.next, /оплачен картой VISA 1234/);
     assert.deepEqual(shop.seat, { delivery_type: "delivery", restaurant: 195, cart_type: "regular", address: 5 });
-    assert.deepEqual(shop.orders, [{ cart_type: "regular", delivery_type: "delivery", address: 5, delivery_time: "", analytics_estimated_delivery_time: "", client_name: "Анна Смирнова", phone_number: phone, email: "a@b.test", payment_delivery: true, loyalty_amount: 0, wallet_amount: 0, change_from: 0, guest_count: 0, contact_me: true, need_cutlery: false, need_bread: false, leave_it_at_the_door: false, is_ordered_from_airport_interface: false, consents: { document_set_id: 2, order_terms: true } }]);
+    assert.deepEqual(shop.orders, [{ cart_type: "regular", delivery_type: "delivery", address: 5, delivery_time: "", analytics_estimated_delivery_time: "через 43 мин", client_name: "Анна Смирнова", phone_number: phone, email: "a@b.test", payment_delivery: true, loyalty_amount: 0, wallet_amount: 0, change_from: 0, guest_count: 0, contact_me: true, need_cutlery: false, need_bread: false, leave_it_at_the_door: false, is_ordered_from_airport_interface: false, consents: { document_set_id: 2, order_terms: true } }]);
     assert.deepEqual(shop.payments, [{ payment_provider: "sber_async", payment_type: 1, card_id: 501, require_card_binding: false, email: "a@b.test" }]);
     assert.match((await confirm()).error, /устарел/, "one preview places one order");
     for (const id of ["77", "7800077"]) assert.equal((await call("order_status", { order_id: id })).paid, true);
@@ -203,10 +203,28 @@ test("two simultaneous confirmations place one order, an unclear answer is never
   for (const reply of [new Error("socket hang up"), [502, "<html>"], [200, "<html>"], [200, {}]]) {
     const { shop, confirm } = await readyToOrder(t);
     shop.orderReply = reply;
-    assert.match((await confirm()).error, /мог оформиться/);
+    // История говорит, что заказа нет: пользователь слышит это прямо.
+    assert.match((await confirm()).error, /Заказ не создан, деньги не списаны.*ждёт в приложении/);
     assert.match((await confirm()).error, /устарел/);
     assert.deepEqual([shop.orders.length, shop.payments.length], [1, 0]);
   }
+  // Ответ потерялся, а заказ есть: он назван, но не повторяется и не оплачен.
+  const lost = await readyToOrder(t);
+  lost.shop.orderReply = [500, "<html>"];
+  lost.shop.history = [{ pk: 77, order_number: 7800077, created: "2027-01-01T10:00:01", is_paid: false }];
+  const found = await lost.confirm();
+  assert.deepEqual([found.number, found.paid], ["7800077", false]);
+  assert.match(found.warning, /ошибкой 500, но заказ создан/);
+  assert.equal(lost.shop.payments.length, 0);
+  // Прежний заказ за новый не принимается, недоступная история — не «нет заказа».
+  const older = await readyToOrder(t);
+  older.shop.orderReply = [500, "<html>"];
+  older.shop.history = [{ pk: 5, order_number: 7800005, created: "2027-01-01T09:40:00", is_paid: true }];
+  assert.match((await older.confirm()).error, /Заказ не создан.*ошибкой 500/);
+  const blind = await readyToOrder(t);
+  blind.shop.orderReply = [500, "<html>"];
+  blind.shop.historyDown = true;
+  assert.match((await blind.confirm()).error, /мог оформиться/);
   const refused = await readyToOrder(t);
   refused.shop.orderReply = [400, { non_field_errors: ["Ресторан закрыт"] }];
   assert.match((await refused.confirm()).error, /Кофемания отказала: Ресторан закрыт/);

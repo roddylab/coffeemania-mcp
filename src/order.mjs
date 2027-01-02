@@ -16,6 +16,9 @@ const slotMs = 15 * 60 * 1000;
 const maxOrdersPerHour = 3;
 const byCard = 1;
 const paymentPolls = 6;
+const historyChecks = 3;
+// Часы компьютера и Кофемании могут немного расходиться.
+const clockSkewMs = 30 * 1000;
 const termsUrl = "https://coffeemania.ru/rules/offer";
 
 const sameSum = (a, b) => Math.abs(a - b) < 0.005;
@@ -109,6 +112,23 @@ export function createOrders({ maxOrderRub, pollDelayMs = 2000, now, call, place
     return list;
   }
 
+  // Кофемания не подтвердила создание заказа. Ищем его в истории: пользователь
+  // должен узнать, есть ли заказ, а не гадать. Сам заказ не повторяется и
+  // найденный не оплачивается. Код ответа пишется в вывод программы, без данных заказа.
+  async function unconfirmed(status, attemptAt) {
+    console.error(`Coffeemania order not confirmed: ${status ? `status ${status}` : "no answer"}`);
+    const answer = status ? `ошибкой ${status}` : "молчанием";
+    for (let attempt = 0; attempt < historyChecks; attempt += 1) {
+      if (attempt) await new Promise((resolve) => setTimeout(resolve, pollDelayMs));
+      const list = await call("GET", "order/", { query: { page: 1 } }).then((page) => page?.results || null, () => null);
+      if (!list) continue;
+      const found = list.find((order) => appTime(order.created)?.getTime() > attemptAt - clockSkewMs);
+      if (found) return { order_id: String(found.pk), number: String(found.order_number), paid: Boolean(found.is_paid), order_link: orderLink(found.order_number), warning: `Кофемания ответила ${answer}, но заказ создан.`, next: found.is_paid ? "Заказ есть в истории и оплачен." : "Программа этот заказ не оплачивала. Не заказывайте снова: пользователь может оплатить его сам в приложении Кофемании в течение 20 минут, иначе он отменится." };
+      if (attempt + 1 === historyChecks) throw new CoffeemaniaError(`Заказ не создан, деньги не списаны: Кофемания ответила на него ${answer}, и в истории заказа нет. Сами не повторяйте. Корзина собрана и ждёт в приложении Кофемании: пользователь может открыть её там и оплатить той же картой.${status ? "" : " Ответа не было, поэтому перед этим пусть проверит, не появился ли заказ в приложении."}`, "unavailable");
+    }
+    throw new CoffeemaniaError(`Кофемания ответила на заказ ${answer}, и проверить историю не удалось: он мог оформиться. Не отправляйте его снова: проверьте order_history или приложение.`, "unavailable");
+  }
+
   async function paidState(created) {
     await call("GET", `order/payment/check/${created.order_number}/`).catch(() => null);
     for (let attempt = 0; attempt < paymentPolls; attempt += 1) {
@@ -180,8 +200,8 @@ export function createOrders({ maxOrderRub, pollDelayMs = 2000, now, call, place
       if (fingerprint(seated.items || []) !== fingerprint(fresh.items)) throw new CoffeemaniaError("Корзина изменилась после предпросмотра, заказ не отправлен. Вызовите checkout ещё раз.");
       const deliveryTimeText = fresh.at ? `${request.deliverAt}:00` : "";
       // Попытка засчитывается до отправки, повтора нет.
-      ordered.push(now().getTime());
-      const unclear = "Кофемания не подтвердила заказ, но он мог оформиться. Не отправляйте его снова: проверьте order_history или приложение.";
+      const attemptAt = now().getTime();
+      ordered.push(attemptAt);
       let created;
       try {
         created = await call("POST", "order/", {
@@ -190,7 +210,7 @@ export function createOrders({ maxOrderRub, pollDelayMs = 2000, now, call, place
             delivery_type: methodOf(target.type),
             ...(target.address ? { address: target.address.pk } : {}),
             delivery_time: deliveryTimeText,
-            analytics_estimated_delivery_time: "",
+            analytics_estimated_delivery_time: fresh.at ? "" : `через ${fresh.time}`,
             client_name: [profile.first_name, profile.last_name].map(plain).filter(Boolean).join(" "),
             phone_number: profile.username,
             email: profile.email || "",
@@ -208,10 +228,10 @@ export function createOrders({ maxOrderRub, pollDelayMs = 2000, now, call, place
           },
         });
       } catch (error) {
-        if (error.code === "unavailable" || (error.status >= 200 && error.status < 300)) throw new CoffeemaniaError(unclear, "unavailable");
+        if (error.code === "unavailable" || (error.status >= 200 && error.status < 300)) return unconfirmed(error.status, attemptAt);
         throw error;
       }
-      if (!created?.pk || !created.order_number) throw new CoffeemaniaError(unclear, "unavailable");
+      if (!created?.pk || !created.order_number) return unconfirmed(200, attemptAt);
       const reply = { order_id: String(created.pk), number: String(created.order_number), to_pay: fresh.total, card: preview.card, order_link: orderLink(created.order_number) };
       const inApp = "Заплатить пользователь может сам в приложении Кофемании в течение 20 минут; без оплаты заказ не начнут готовить, и он отменится сам.";
       const changed = differences(created, fresh, request, deliveryTimeText);

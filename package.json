@@ -1,6 +1,6 @@
 {
   "name": "coffeemania-mcp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "MCP для ресторанов Кофемания: меню, корзина и заказ с подтверждением",
   "license": "MIT",
   "author": "roddylab",

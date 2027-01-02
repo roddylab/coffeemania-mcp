@@ -122,6 +122,7 @@ export function fakeCoffeemania() {
       state.items = [];
       return respond(202, order);
     }
+    if (path === "order/" && state.historyDown) return respond(502, "<html>");
     if (path === "order/") return respond(200, { count: state.history.length, results: url.searchParams.get("page") === "1" ? state.history : [] });
     if (path === "order/77/pay/") {
       state.payments.push(body);

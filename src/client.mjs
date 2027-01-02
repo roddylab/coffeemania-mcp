@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { loginHint } from "./paths.mjs";
 
 // Запросы к Кофемании. Оба API неофициальные, формы сняты в январе 2027 года:
@@ -19,7 +20,8 @@ export const coffeemaniaAppOrigin = "https://back01.coffeemania.in";
 const requestGapMs = 250;
 
 // Ошибка с понятным пользователю текстом. code: session (нет входа), captcha,
-// address (не выбрано, куда), not_found, rejected, unavailable.
+// address (не выбрано, куда), not_found, rejected, unavailable. status — код
+// ответа; его нет, если ответа не было.
 export class CoffeemaniaError extends Error {
   constructor(message, code = "rejected") {
     super(message);
@@ -73,7 +75,7 @@ function createClient({ base, headers = {}, fetchImpl = globalThis.fetch, gapMs 
     }
     if (response.status === 401) throw new CoffeemaniaError(`Кофемания завершила вход. ${loginHint}`, "session");
     if (response.status === 404) throw new CoffeemaniaError("В Кофемании этого нет: проверьте номер блюда, ресторана или заказа.", "not_found");
-    if (response.status >= 500 || response.status === 429) throw new CoffeemaniaError("Кофемания временно недоступна. Попробуйте чуть позже.", "unavailable");
+    if (response.status >= 500 || response.status === 429) throw Object.assign(new CoffeemaniaError(`Кофемания временно недоступна (ошибка ${response.status}). Попробуйте чуть позже.`, "unavailable"), { status: response.status });
     if (!response.ok || payload === null) {
       const reason = refusalText(payload);
       // status нужен заказу: нечитаемый ответ 200 ещё не значит, что его нет.
@@ -101,9 +103,10 @@ export function createCoffeemaniaSite({ fetchImpl, gapMs } = {}) {
 export function createCoffeemaniaApp({ token = "", deviceId, fetchImpl, gapMs }) {
   const send = createClient({
     base: `${coffeemaniaAppOrigin}/api/v5/`,
-    headers: { "x-device-id": deviceId, ...(token ? { Authorization: `Token ${token}` } : {}) },
+    headers: { "x-device-id": deviceId, "Accept-Language": "ru", ...(token ? { Authorization: `Token ${token}` } : {}) },
     fetchImpl,
     gapMs,
   });
-  return { send, request: async (...args) => (await send(...args)).payload };
+  const request = async (method, path, options = {}) => (await send(method, path, { ...options, headers: { "x-request-id": randomUUID(), ...options.headers } })).payload;
+  return { send, request };
 }
